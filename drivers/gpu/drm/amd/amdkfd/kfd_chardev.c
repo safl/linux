@@ -1121,6 +1121,51 @@ static int kfd_ioctl_get_available_memory(struct file *filep,
 	return 0;
 }
 
+/*
+ * The bus address of a userptr range on a VM_IO VMA, such as a PCIe BAR
+ * mmapped from sysfs. Such a range has no struct pages for hmm to walk, so it
+ * is allocated as a DOORBELL BO at this address instead, as in AMD's
+ * amdgpu-dkms. The GPU uses the address without DMA mapping it, which is
+ * correct without an IOMMU or with the IOMMU in passthrough.
+ *
+ * Returns -ENOENT when the range is not on a VM_IO VMA, and -EINVAL when the
+ * range is unaligned, runs past the VMA, or is not physically contiguous.
+ */
+static int kfd_userptr_io_addr(u64 addr, u64 size, u64 *bus_addr)
+{
+	struct follow_pfnmap_args pfnmap = {};
+	unsigned long first = 0;
+	int err = -ENOENT;
+	u64 i;
+
+	mmap_read_lock(current->mm);
+	pfnmap.vma = vma_lookup(current->mm, addr);
+	if (!pfnmap.vma || !(pfnmap.vma->vm_flags & VM_IO))
+		goto out;
+
+	err = -EINVAL;
+	if (!PAGE_ALIGNED(addr) || size > pfnmap.vma->vm_end - addr)
+		goto out;
+
+	for (i = 0; i < size; i += PAGE_SIZE) {
+		pfnmap.address = addr + i;
+		err = follow_pfnmap_start(&pfnmap);
+		if (err)
+			goto out;
+		if (!i)
+			first = pfnmap.pfn;
+		else if (pfnmap.pfn != first + (i >> PAGE_SHIFT))
+			err = -EINVAL;
+		follow_pfnmap_end(&pfnmap);
+		if (err)
+			goto out;
+	}
+	*bus_addr = PFN_PHYS(first);
+out:
+	mmap_read_unlock(current->mm);
+	return err;
+}
+
 static int kfd_ioctl_alloc_memory_of_gpu(struct file *filep,
 					struct kfd_process *p, void *data)
 {
@@ -1201,7 +1246,15 @@ static int kfd_ioctl_alloc_memory_of_gpu(struct file *filep,
 		goto err_unlock;
 	}
 
-	if (flags & KFD_IOC_ALLOC_MEM_FLAGS_DOORBELL) {
+	if (flags & KFD_IOC_ALLOC_MEM_FLAGS_USERPTR) {
+		err = kfd_userptr_io_addr(offset, args->size, &offset);
+		if (!err) {
+			flags &= ~KFD_IOC_ALLOC_MEM_FLAGS_USERPTR;
+			flags |= KFD_IOC_ALLOC_MEM_FLAGS_DOORBELL;
+		} else if (err != -ENOENT) {
+			goto err_unlock;
+		}
+	} else if (flags & KFD_IOC_ALLOC_MEM_FLAGS_DOORBELL) {
 		if (args->size != kfd_doorbell_process_slice(dev->kfd)) {
 			err = -EINVAL;
 			goto err_unlock;
