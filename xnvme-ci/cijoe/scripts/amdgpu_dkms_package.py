@@ -67,6 +67,7 @@ Priority: optional
 Homepage: https://github.com/safl/linux/tree/xnvme-ci/artifacts
 Description: amdgpu with the GC 12.1 fixes rocjitsu needs, as DKMS, for {series} kernels
  amdgpu from Linux {kv} with the changes GC 12.1 needs that mainline lacks,
+ and KFD registering a PCIe BAR as host memory, as AMD's amdgpu-dkms does,
  built by DKMS for every installed {series} kernel and installed under
  updates/dkms, so it takes precedence over the kernel's own. The changes
  are listed in /usr/share/doc/{pkg}/changes.

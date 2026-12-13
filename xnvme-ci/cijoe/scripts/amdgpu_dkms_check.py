@@ -57,6 +57,12 @@ def main(args, cijoe):
         log.error(f"no DKMS amdgpu with the GC 12.1 fixes for {kver}")
         return err
 
+    # Only KFD's allocation of a userptr on a VM_IO VMA calls it
+    err, _ = cijoe.run("grep ' U follow_pfnmap_start$' /tmp/amdgpu.syms")
+    if err:
+        log.error(f"no DKMS amdgpu that registers a BAR as a userptr for {kver}")
+        return err
+
     err, _ = cijoe.run(f"ls /lib/modules/{OTHER}/updates/dkms/amdgpu*")
     if not err:
         log.error(f"DKMS built amdgpu for {OTHER}, outside the series")
